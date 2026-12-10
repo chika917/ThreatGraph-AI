@@ -265,7 +265,8 @@ def test_streamlit_reruns_share_one_store(tmp_path):
 
     app = PROJECT_ROOT / "tests" / "streamlit_probe_app.py"
     db = str(tmp_path / "graph_db")
-    at = AppTest.from_file(str(app), default_timeout=30)
+    # Generous timeout: AppTest raises RuntimeError on timeout, which flaked once on a loaded machine.
+    at = AppTest.from_file(str(app), default_timeout=90)
     at.query_params["db"] = db
     for expected in (1, 2, 3):
         at.run()

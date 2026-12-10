@@ -418,11 +418,12 @@ class Generator:
 
     # ---- assembly -------------------------------------------------------------
 
-    def build(self) -> Dataset:
+    def build(self, include_attack: bool = True) -> Dataset:
         self.benign_day(DAY1)
         self.support_session()
         self.benign_day(DAY2)
-        self.attack()
+        if include_attack:
+            self.attack()
         prefixes = {"auth": "AUTH", "process": "PROC", "network": "NET", "dns": "DNS"}
         counters = {k: 0 for k in prefixes}
         for ev in sorted(self.ds.events, key=lambda e: (e.ts, e.source)):
@@ -475,11 +476,15 @@ def _render(ds: Dataset) -> dict[str, list[str]]:
     return lines
 
 
-def generate(out_dir: str | Path, seed: int = DEFAULT_SEED) -> dict[str, Any]:
-    """Generate the dataset into ``out_dir`` and return its manifest."""
+def generate(out_dir: str | Path, seed: int = DEFAULT_SEED, include_attack: bool = True) -> dict[str, Any]:
+    """Generate the dataset into ``out_dir`` and return its manifest.
+
+    ``include_attack=False`` produces the same benign baseline with no
+    intrusion: the control dataset used to prove rules stay quiet.
+    """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    ds = Generator(seed).build()
+    ds = Generator(seed).build(include_attack=include_attack)
     lines = _render(ds)
 
     # Inject malformed records and one exact duplicate (re-delivered DNS line).
@@ -519,6 +524,7 @@ def generate(out_dir: str | Path, seed: int = DEFAULT_SEED) -> dict[str, Any]:
         by_source[ev.source] = by_source.get(ev.source, 0) + 1
     manifest = {
         "seed": seed,
+        "include_attack": include_attack,
         "files": files,
         "valid_events": len(ds.events),
         "valid_by_source": by_source,

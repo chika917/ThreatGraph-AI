@@ -5,7 +5,7 @@ from __future__ import annotations
 from threatgraph.db.store import GraphStore
 from threatgraph.ingest.extractor import ENTITY_KEYS
 
-CONSTRAINTS = [("Event", "id")] + list(ENTITY_KEYS.items())
+CONSTRAINTS = [("Event", "id"), ("Detection", "id")] + list(ENTITY_KEYS.items())
 INDEXES = [("Event", "type"), ("Event", "source"), ("Event", "ts")]
 
 

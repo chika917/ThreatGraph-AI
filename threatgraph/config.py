@@ -41,12 +41,13 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    db = Path(os.getenv("THREATGRAPH_DB_PATH", PROJECT_ROOT / "data" / "graph_db"))
-    if not db.is_absolute():
-        db = PROJECT_ROOT / db
+    def _path(var: str, default: Path) -> Path:
+        p = Path(os.getenv(var) or default)
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
     return Settings(
-        db_path=db,
-        sample_logs_dir=PROJECT_ROOT / "data" / "sample_logs",
+        db_path=_path("THREATGRAPH_DB_PATH", PROJECT_ROOT / "data" / "graph_db"),
+        sample_logs_dir=_path("THREATGRAPH_SAMPLE_DIR", PROJECT_ROOT / "data" / "sample_logs"),
         statement_timeout_s=_env_float("THREATGRAPH_QUERY_TIMEOUT_S", 30.0),
         claude_model=os.getenv("THREATGRAPH_CLAUDE_MODEL", "claude-opus-5-5"),
     )
