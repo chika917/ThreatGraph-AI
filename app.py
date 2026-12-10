@@ -15,12 +15,14 @@ from threatgraph.ui import state  # noqa: E402
 from threatgraph.ui.theme import esc, inject_css  # noqa: E402
 
 st.set_page_config(page_title="ThreatGraph AI", page_icon=":material/hub:", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")      # open on desktop, collapsed on phones
 inject_css()
 
 pages = st.navigation([
     st.Page("views/dashboard.py", title="Dashboard", icon=":material/space_dashboard:", default=True),
     st.Page("views/detections.py", title="Detections", icon=":material/gpp_maybe:"),
+    st.Page("views/graph.py", title="Attack graph", icon=":material/hub:"),
+    st.Page("views/timeline.py", title="Timeline", icon=":material/timeline:"),
 ])
 
 with st.sidebar:

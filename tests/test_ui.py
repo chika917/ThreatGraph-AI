@@ -77,6 +77,71 @@ def test_open_evidence_navigates_to_selected_finding(app_env):
     assert at.session_state["selected_detection"].startswith("EXFIL")
 
 
+def test_investigation_pages_handle_an_empty_database(app_env):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    for page in ("views/graph.py", "views/timeline.py"):
+        at.switch_page(page).run()
+        assert not at.exception, (page, at.exception)
+        assert any("Load Demo Scenario" in i.value for i in at.info), page
+
+
+def test_attack_graph_page_inspect_and_expand(app_env):
+    at = _loaded_app()
+    assert "Attack chain" in _text(at)                          # dashboard strip
+    at.button(key="dash_graph").click().run()
+    assert not at.exception, at.exception
+    assert "nodes" in _text(at) and "Cypher queries" in _text(at)
+    inspect = at.selectbox(key="graph_inspect")
+    assert len(inspect.options) >= 20
+    # Select the C2 IP (as a click would) and check the inspector shows the inferred link, labelled.
+    assert any("203.0.113.66" in o for o in inspect.options)
+    at.session_state["graph_inspect"] = "IP:203.0.113.66"
+    at.run()
+    assert not at.exception, at.exception
+    text = _text(at)
+    assert "INFERRED - NOT DIRECTLY OBSERVED" in text and "LIKELY_INITIATED" in text
+    at.button(key="graph_expand_btn").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["graph_expanded"] == ["IP:203.0.113.66"]
+    # Other views build without errors.
+    for mode in ("detection", "entity"):
+        at.session_state["graph_mode"] = mode
+        at.run()
+        assert not at.exception, (mode, at.exception)
+
+
+def test_detection_opens_in_graph_and_timeline(app_env):
+    at = _loaded_app()
+    at.switch_page("views/detections.py").run()
+    det = at.session_state["selected_detection"]
+    at.button(key=f"det_graph_{det}").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["graph_mode"] == "detection" and at.session_state["graph_detection"] == det
+    at.switch_page("views/detections.py").run()
+    at.button(key=f"det_tl_{det}").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["tl_det"] == det
+    assert at.dataframe                                        # filtered timeline table
+
+
+def test_timeline_event_navigates_to_detection_and_graph(app_env):
+    at = _loaded_app()
+    at.switch_page("views/timeline.py").run()
+    assert not at.exception, at.exception
+    assert "Initial access" in _text(at) and "Exfiltration" in _text(at)
+    open_btn = next(b for b in at.button if b.key and b.key.startswith("tl_open_"))
+    target = open_btn.key.removeprefix("tl_open_")
+    open_btn.click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["selected_detection"] == target
+    at.switch_page("views/timeline.py").run()
+    ent = next(b for b in at.button if b.key and b.key.startswith("tl_ent_"))
+    ent.click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["graph_inspect"]
+
+
 def test_reset_requires_confirmation_and_empties_graph(app_env):
     at = _loaded_app()
     at.sidebar.button(key="sidebar_reset").click().run()

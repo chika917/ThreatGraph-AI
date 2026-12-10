@@ -23,6 +23,23 @@ from datetime import datetime, timezone
 from typing import Any
 
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+LINK_KINDS = ("observed", "inferred")
+LINK_FIELDS = ("kind", "relation", "source_label", "source_key", "target_label", "target_key", "event_id", "basis")
+
+
+def evidence_link(kind: str, relation: str, source: tuple[str, str], target: tuple[str, str],
+                  event_id: str | None, basis: str) -> dict[str, Any]:
+    """A rule-derived link between two entities that is NOT a stored graph relationship.
+
+    ``observed``: a fact read from a logged event (e.g. a command line names a domain).
+    ``inferred``: a conclusion the logs do not prove (e.g. a process *likely* opened a connection).
+    The graph explorer draws these from the Detection node, never as relationships in the
+    evidence graph, so inference can never be mistaken for a logged relationship.
+    """
+    if kind not in LINK_KINDS:
+        raise ValueError(f"invalid evidence link kind {kind!r}")
+    return {"kind": kind, "relation": relation, "source_label": source[0], "source_key": source[1],
+            "target_label": target[0], "target_key": target[1], "event_id": event_id, "basis": basis}
 
 
 def detection_id(code: str, *key_parts: Any) -> str:
@@ -60,6 +77,7 @@ class Detection:
     inferred_evidence: list[str] = field(default_factory=list)
     enrichment_cypher: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    evidence_links: list[dict[str, Any]] = field(default_factory=list)
     origin: str = "rule"
 
     def __post_init__(self) -> None:
@@ -69,6 +87,15 @@ class Detection:
             raise ValueError("Detections are rule-generated findings only")
         for name in ("users", "hosts", "ips", "domains", "processes", "event_ids"):
             setattr(self, name, sorted(dict.fromkeys(x for x in getattr(self, name) if x)))
+        seen, links = set(), []
+        for link in self.evidence_links:
+            if link.get("kind") not in LINK_KINDS or set(link) != set(LINK_FIELDS):
+                raise ValueError(f"malformed evidence link {link!r}")
+            sig = (link["kind"], link["relation"], link["source_key"], link["target_key"])
+            if sig not in seen:
+                seen.add(sig)
+                links.append(link)
+        self.evidence_links = links
 
     @property
     def severity_rank(self) -> int:
@@ -89,7 +116,8 @@ class Detection:
             "processes": self.processes, "event_ids": self.event_ids,
             "direct_evidence": self.direct_evidence, "inferred_evidence": self.inferred_evidence,
             "enrichment_cypher": self.enrichment_cypher,
-            "metrics_json": json.dumps(self.metrics, default=str), "origin": self.origin,
+            "metrics_json": json.dumps(self.metrics, default=str),
+            "evidence_links_json": json.dumps(self.evidence_links, default=str), "origin": self.origin,
         }
 
     @classmethod
@@ -110,7 +138,8 @@ class Detection:
             direct_evidence=list(p.get("direct_evidence") or []),
             inferred_evidence=list(p.get("inferred_evidence") or []),
             enrichment_cypher=list(p.get("enrichment_cypher") or []),
-            metrics=json.loads(p.get("metrics_json") or "{}"), origin=p.get("origin", "rule"),
+            metrics=json.loads(p.get("metrics_json") or "{}"),
+            evidence_links=json.loads(p.get("evidence_links_json") or "[]"), origin=p.get("origin", "rule"),
         )
 
     def to_json(self) -> str:

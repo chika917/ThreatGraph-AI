@@ -17,7 +17,7 @@ from typing import Any
 
 from threatgraph.db.store import GraphStore
 from threatgraph.detection.attribution import USER_WRITABLE, attribute, decode_encoded_command
-from threatgraph.detection.models import Detection, detection_id
+from threatgraph.detection.models import Detection, detection_id, evidence_link
 
 
 def ts(dt: datetime | None) -> str:
@@ -345,6 +345,10 @@ ORDER BY ts""")
                 direct_evidence=direct, inferred_evidence=inferred,
                 metrics={"descendants": len(desc), "indicators": sorted(found), "credential_dump": critical,
                          "iocs": iocs, "host": r["host"]},
+                evidence_links=[evidence_link(
+                    "observed", "COMMAND_LINE_NAMES", ("Process", r["child_guid"]), ("Domain", d),
+                    r["child_event"], f"The decoded -EncodedCommand payload of {r['child_event']} contains "
+                                      f"a URL on {d}.") for d in iocs],
             ))
         return out
 
@@ -416,6 +420,7 @@ RETURN h.name AS host, ip.address AS ip, size(evs) AS connections, mean_gap, med
                 enrichment_cypher=[self.DNS_EVIDENCE.strip()],
                 metrics={"connections": r["connections"], "median_interval_s": round(r["median_gap"]),
                          "cv": round(r["cv"], 3), "avg_bytes_out": round(r["avg_bytes_out"])},
+                evidence_links=attr.links,
             ))
         return out
 
@@ -498,6 +503,7 @@ RETURN h.name AS host, ip.address AS ip, bytes_out, bytes_in, size(evs) AS conne
                 inferred_evidence=inferred or ["No process could be linked to this transfer from the available logs."],
                 enrichment_cypher=[self.DNS_EVIDENCE.strip(), self.STAGING.strip()],
                 metrics={"bytes_out": r["bytes_out"], "bytes_in": r["bytes_in"], "connections": r["connections"]},
+                evidence_links=attr.links,
             ))
         return out
 
@@ -521,11 +527,15 @@ MATCH (u:User {name: acct})-[:EXECUTED]->(p:Process)-[:RAN_ON]->(h:Host), (e:Eve
 WHERE e.ts >= datetime($since) AND h.name IN $hosts
 RETURN h.name AS host, p.name AS name, e.id AS event_id, e.ts AS ts ORDER BY ts"""
 
+    # Cites only the interactive logons BEFORE the compromise: those are what support the
+    # "credentials were cached there" inference. Later logons by the same user are not evidence of it.
     CACHED_CREDENTIALS = """
-MATCH (u:User)-[r:LOGGED_INTO]->(h:Host)
-WHERE h.name IN $hosts AND r.first_seen < datetime($since)
-  AND any(t IN r.logon_types WHERE t IN [2, 10, 11])
-RETURN u.name AS user, h.name AS host, r.first_seen AS first, r.event_ids AS ids"""
+MATCH (u:User)-[:LOGGED_INTO]->(h:Host)
+WHERE h.name IN $hosts
+MATCH (e:Event {type: 'logon_success'})-[:BY_USER]->(u), (e)-[:ON_HOST]->(h)
+WHERE e.ts < datetime($since) AND e.logon_type IN [2, 10, 11]
+WITH u, h, e ORDER BY e.ts
+RETURN u.name AS user, h.name AS host, min(e.ts) AS first, collect(e.id) AS ids"""
 
     def __init__(self):
         # Hop limit is fixed in the pattern (*1..4): Cypher cannot parameterize it.

@@ -9,7 +9,7 @@ from threatgraph.db import GraphStoreError
 from threatgraph.detection.engine import load_detections
 from threatgraph.ui import state
 from threatgraph.ui.theme import (
-    SEVERITY, chips, esc, evidence_item, fmt_ts, mitre_tags, note, page_header, section, severity_badge,
+    SEVERITY, chips, esc, evidence_item, fmt_ts, link_item, mitre_tags, note, page_header, section, severity_badge,
 )
 
 store = state.store()
@@ -57,7 +57,11 @@ st.markdown(
     f'<div class="tg-note">{esc(d.rule_id)} · {esc(d.rule_name)} · Activity {esc(fmt_ts(d.first_seen))} → '
     f'{esc(fmt_ts(d.last_seen))} · Detected {esc(fmt_ts(d.detected_at))}</div>'
     f'<div>{mitre_tags(d.mitre)}</div>', unsafe_allow_html=True)
-st.write("")
+nav1, nav2, _ = st.columns([1.2, 1.2, 4])
+if nav1.button("Show in attack graph", icon=":material/hub:", key=f"det_graph_{d.id}", width="stretch"):
+    state.open_graph(detection=d.id)
+if nav2.button("Show on timeline", icon=":material/timeline:", key=f"det_tl_{d.id}", width="stretch"):
+    state.open_timeline(detection=d.id)
 st.markdown(f'<div class="tg-why"><b>Why it triggered.</b> {esc(d.explanation)}</div>', unsafe_allow_html=True)
 
 section("Affected entities")
@@ -80,6 +84,11 @@ with tabs[1]:
     note("Correlations drawn from the evidence (timing, shared identifiers, command-line references). "
          "The logs do not prove these on their own; verify before acting on them.")
     st.markdown("".join(evidence_item(x, "inferred") for x in d.inferred_evidence), unsafe_allow_html=True)
+    if d.evidence_links:
+        section("Entity links drawn in the attack graph")
+        note("Each link the graph draws for this finding, with what supports it. Observed links are facts read "
+             "from a log record; inferred links are drawn dashed.")
+        st.markdown("".join(link_item(l) for l in d.evidence_links), unsafe_allow_html=True)
 
 with tabs[2]:
     events = store.query("""

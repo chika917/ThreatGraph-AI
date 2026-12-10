@@ -4,9 +4,10 @@ import streamlit as st
 
 from threatgraph.detection.controls import run_controls
 from threatgraph.detection.engine import load_detections
-from threatgraph.ui import state
+from threatgraph.investigate.timeline import stage_summary
+from threatgraph.ui import data, state
 from threatgraph.ui.theme import (
-    chips, esc, fmt_ts, kpi, mitre_tags, note, page_header, section, severity_badge, SEVERITY,
+    attack_chain, chips, esc, fmt_ts, kpi, mitre_tags, note, page_header, section, severity_badge, SEVERITY,
 )
 from threatgraph.viz.charts import activity_figure, hourly_activity
 
@@ -61,6 +62,18 @@ cols[3].markdown(kpi("High findings", counts["high"], "investigate today", "high
 cols[4].markdown(kpi("Hosts affected", len(affected_hosts), ", ".join(affected_hosts) or "none"),
                  unsafe_allow_html=True)
 
+# ------------------------------------------------------------------ attack chain
+stages = [s for s in stage_summary(data.timeline(data.version())) if s["stage"] != "context"]
+if stages:
+    section("Attack chain", "RECONSTRUCTED FROM EVIDENCE")
+    note("Stages in the order they happened, built only from events the findings below cite as evidence.")
+    st.markdown(attack_chain(stages), unsafe_allow_html=True)
+    g1, g2, _ = st.columns([1.3, 1.3, 4])
+    if g1.button("Explore attack graph", type="primary", icon=":material/hub:", key="dash_graph", width="stretch"):
+        st.switch_page(state.PAGES["graph"])
+    if g2.button("Open timeline", icon=":material/timeline:", key="dash_timeline", width="stretch"):
+        st.switch_page(state.PAGES["timeline"])
+
 # ------------------------------------------------------------------ findings
 section("Confirmed findings", "RULE-BASED · EVIDENCE-BACKED")
 note("Produced by deterministic Cypher rules over ingested logs. AI-generated hypotheses are kept separate "
@@ -80,9 +93,11 @@ for d in detections:
             f'<div class="why">{esc(d.explanation)}</div>'
             f'<div>{chips(d.users, "user")}{chips(d.hosts, "host")}{chips(d.ips, "ip")}</div>'
             f'<div style="margin-top:4px">{mitre_tags(d.mitre)}</div></div>', unsafe_allow_html=True)
-        if st.button("Open evidence", key=f"open_{d.id}", icon=":material/arrow_forward:"):
-            st.session_state["selected_detection"] = d.id
-            st.switch_page("views/detections.py")
+        b1, b2, _ = st.columns([1, 1, 4])
+        if b1.button("Open evidence", key=f"open_{d.id}", icon=":material/arrow_forward:", width="stretch"):
+            state.open_detection(d.id)
+        if b2.button("Show in graph", key=f"dgraph_{d.id}", icon=":material/hub:", width="stretch"):
+            state.open_graph(detection=d.id)
 
 # ------------------------------------------------------------------ activity chart
 section("Telemetry volume and detections", "OBSERVED", "control")

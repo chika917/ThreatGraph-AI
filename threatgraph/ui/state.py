@@ -31,6 +31,33 @@ def status() -> dict:
     return graph_status(store())
 
 
+PAGES = {"dashboard": "views/dashboard.py", "detections": "views/detections.py",
+         "graph": "views/graph.py", "timeline": "views/timeline.py"}
+
+
+def open_detection(detection_id: str) -> None:
+    st.session_state["selected_detection"] = detection_id
+    st.switch_page(PAGES["detections"])
+
+
+def open_graph(*, detection: str | None = None, focus: str | None = None) -> None:
+    """Open the graph explorer on a detection's subgraph and/or with a node selected."""
+    st.session_state["graph_request"] = {"detection": detection, "focus": focus}
+    st.switch_page(PAGES["graph"])
+
+
+def open_timeline(*, detection: str | None = None, entity: str | None = None, event: str | None = None) -> None:
+    st.session_state["timeline_request"] = {"detection": detection, "entity": entity, "event": event}
+    st.switch_page(PAGES["timeline"])
+
+
+def clear_investigation_state() -> None:
+    """Forget selections/filters that point at data which no longer exists (after load/reset)."""
+    for k in list(st.session_state.keys()):
+        if k == "selected_detection" or str(k).startswith(("graph_", "tl_")):
+            del st.session_state[k]
+
+
 def flash(kind: str, message: str) -> None:
     st.session_state["_flash"] = (kind, message)
 
@@ -59,7 +86,7 @@ def run_load_demo() -> None:
         flash("error", msg + f" Rule errors: {r.errors}")
     else:
         flash("success", msg)
-    st.session_state.pop("selected_detection", None)
+    clear_investigation_state()
     st.rerun()
 
 
@@ -78,5 +105,5 @@ def confirm_reset() -> None:
                           f"and {out['files_removed']} generated files.")
         except Exception as exc:  # noqa: BLE001
             flash("error", f"Reset failed: {exc}")
-        st.session_state.pop("selected_detection", None)
+        clear_investigation_state()
         st.rerun()

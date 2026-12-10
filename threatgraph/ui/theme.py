@@ -106,9 +106,30 @@ section[data-testid="stSidebar"] {{ border-right: 1px solid var(--border); }}
 .tg-control .n {{ font-weight: 600; }}
 .tg-control .v {{ color: #53c556; font-size: .74rem; font-weight: 700; letter-spacing: .06em; }}
 .tg-control .m {{ color: var(--text-2); font-size: .82rem; }}
+.tg-legend {{ font-size: .76rem; color: var(--text-2); line-height: 1.95; margin-top: 6px; }}
+.tg-legend b {{ color: var(--text); font-weight: 600; margin-right: 6px; }}
+.tg-lg {{ display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; white-space: nowrap; }}
+.tg-sw {{ display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 2px solid; }}
+.tg-ln {{ display: inline-block; width: 24px; height: 0; }}
+.tg-kind {{ font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2);
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; margin-right: 6px; }}
+.tg-stats {{ font-size: .78rem; color: var(--text-2); margin: 2px 0 6px 0; }}
+.tg-chain {{ display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px 0; }}
+.tg-step {{ flex: 1 0 128px; background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--sev);
+  border-radius: 10px; padding: 8px 10px; }}
+.tg-step .n {{ font-size: .66rem; color: var(--text-2); letter-spacing: .07em; text-transform: uppercase; font-weight: 600; }}
+.tg-step .t {{ font-weight: 600; font-size: .88rem; margin-top: 2px; }}
+.tg-step .m {{ font-size: .75rem; color: var(--text-2); }}
+.tg-ev .lbl {{ font-size: .64rem; font-weight: 700; letter-spacing: .08em; margin-right: 6px; }}
+.tg-ev.direct .lbl {{ color: #53c556; }}
+.tg-ev.inferred .lbl {{ color: #fbb315; }}
+.tg-kv {{ font-size: .82rem; line-height: 1.6; }}
+.tg-kv .k {{ color: var(--text-2); display: inline-block; min-width: 110px; }}
+.tg-kv .v {{ font-family: 'JetBrains Mono', monospace; font-size: .78rem; word-break: break-all; }}
 @media (max-width: 640px) {{
   .block-container {{ padding-left: 16px; padding-right: 16px; }}
   .tg-kpi .value {{ font-size: 1.45rem; }}
+  .tg-step {{ flex-basis: 112px; }}
 }}
 </style>
 """
@@ -150,6 +171,36 @@ def section(title: str, tag: str | None = None, tag_kind: str = "confirmed") -> 
 
 def note(text: str) -> None:
     st.markdown(f'<div class="tg-note">{esc(text)}</div>', unsafe_allow_html=True)
+
+
+def kv(rows: Iterable[tuple[str, object]]) -> str:
+    """Key/value lines (values escaped)."""
+    return '<div class="tg-kv">' + "".join(
+        f'<div><span class="k">{esc(k)}</span><span class="v">{esc(v)}</span></div>' for k, v in rows) + "</div>"
+
+
+def attack_chain(stages: list[dict]) -> str:
+    """Horizontal strip: one card per attack stage, in the order the attack progressed."""
+    cards = []
+    for i, s in enumerate(stages, 1):
+        sev = SEVERITY.get(s.get("severity") or "low")
+        span = fmt_ts(s["first"], with_date=False)
+        if s["last"] and s["last"] != s["first"]:
+            span += f"–{fmt_ts(s['last'], with_date=False)}"
+        cards.append(f'<div class="tg-step" style="--sev:{sev["color"]}"><div class="n">{i}. {sev["icon"]} '
+                     f'{esc(sev["label"])}</div><div class="t">{esc(s["label"])}</div>'
+                     f'<div class="m">{esc(s["first"].strftime("%b %d"))} {esc(span)}<br>{s["events"]} event(s) · '
+                     f'{esc(", ".join(s["hosts"][:3]) or "-")}</div></div>')
+    return '<div class="tg-chain">' + "".join(cards) + "</div>"
+
+
+def link_item(link: dict) -> str:
+    """One rule-derived evidence link, labelled OBSERVED or INFERRED so the two are never confused."""
+    observed = link["kind"] == "observed"
+    label = "OBSERVED IN LOGS" if observed else "INFERRED - NOT DIRECTLY OBSERVED"
+    return (f'<div class="tg-ev {"direct" if observed else "inferred"}"><span class="lbl">{label}</span>'
+            f'<span class="tg-mono">{esc(link["relation"])}</span> · {esc(link["basis"])}'
+            f'{" <span class=tg-note>(" + esc(link["detection"]) + ")</span>" if link.get("detection") else ""}</div>')
 
 
 def evidence_item(text: str, kind: str) -> str:
