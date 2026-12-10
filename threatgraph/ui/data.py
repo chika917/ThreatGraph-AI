@@ -56,6 +56,13 @@ def entity_index(version: str) -> list[dict[str, Any]]:
     return G.entity_index(state.store())
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def evidence(version: str):
+    """The base evidence pack (what the assistant would be given), for display."""
+    from threatgraph.ai.evidence import build_evidence
+    return build_evidence(state.store(), "", detections(version))
+
+
 @st.cache_data(show_spinner=False, max_entries=128)
 def events_by_id(version: str, ids: tuple[str, ...]) -> list[dict[str, Any]]:
     return state.store().query(Q.EVENTS_BY_ID, {"ids": list(ids)}).rows

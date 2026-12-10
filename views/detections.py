@@ -57,11 +57,15 @@ st.markdown(
     f'<div class="tg-note">{esc(d.rule_id)} · {esc(d.rule_name)} · Activity {esc(fmt_ts(d.first_seen))} → '
     f'{esc(fmt_ts(d.last_seen))} · Detected {esc(fmt_ts(d.detected_at))}</div>'
     f'<div>{mitre_tags(d.mitre)}</div>', unsafe_allow_html=True)
-nav1, nav2, _ = st.columns([1.2, 1.2, 4])
+nav1, nav2, nav3, _ = st.columns([1.2, 1.2, 1.3, 2.7])
 if nav1.button("Show in attack graph", icon=":material/hub:", key=f"det_graph_{d.id}", width="stretch"):
     state.open_graph(detection=d.id)
 if nav2.button("Show on timeline", icon=":material/timeline:", key=f"det_tl_{d.id}", width="stretch"):
     state.open_timeline(detection=d.id)
+if nav3.button("Ask the assistant", icon=":material/psychology:", key=f"det_ai_{d.id}", width="stretch",
+               help="Open the AI investigation focused on this finding."):
+    state.open_assistant(detection=d.id, question=f"What evidence supports finding {d.id}, and what is "
+                                                  f"inferred rather than observed?")
 st.markdown(f'<div class="tg-why"><b>Why it triggered.</b> {esc(d.explanation)}</div>', unsafe_allow_html=True)
 
 section("Affected entities")

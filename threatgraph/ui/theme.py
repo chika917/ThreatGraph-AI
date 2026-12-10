@@ -126,6 +126,33 @@ section[data-testid="stSidebar"] {{ border-right: 1px solid var(--border); }}
 .tg-kv {{ font-size: .82rem; line-height: 1.6; }}
 .tg-kv .k {{ color: var(--text-2); display: inline-block; min-width: 110px; }}
 .tg-kv .v {{ font-family: 'JetBrains Mono', monospace; font-size: .78rem; word-break: break-all; }}
+.tg-tag.hypothesis {{ color: #9887ef; border: 1px dashed #9887ef; }}
+.tg-tag.unsupported {{ color: #eb6263; border: 1px solid #eb6263; }}
+.tg-tag.recommend {{ color: var(--accent); border: 1px solid var(--accent); }}
+.tg-q {{ color: var(--text-2); font-size: .8rem; margin-bottom: 4px; }}
+.tg-q b {{ color: var(--text); font-size: 1.02rem; font-weight: 600; }}
+.tg-answer {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  margin-bottom: 10px; }}
+.tg-claim {{ border-radius: 8px; padding: 8px 12px; margin: 6px 0; font-size: .88rem; line-height: 1.5; }}
+.tg-claim.confirmed {{ background: var(--surface-2); border-left: 3px solid #53c556; }}
+.tg-claim.inferred {{ border: 1px dashed rgba(251,179,21,.6); }}
+.tg-claim.hypothesis {{ border: 1px dashed rgba(152,135,239,.6); }}
+.tg-claim.unsupported {{ border: 1px solid rgba(235,98,99,.6); opacity: .85; }}
+.tg-claim.recommend {{ background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border-left: 3px solid var(--accent); }}
+.tg-claim .lbl {{ font-size: .62rem; font-weight: 700; letter-spacing: .09em; margin-right: 8px; }}
+.tg-claim.confirmed .lbl {{ color: #53c556; }}
+.tg-claim.inferred .lbl {{ color: #fbb315; }}
+.tg-claim.hypothesis .lbl {{ color: #9887ef; }}
+.tg-claim.unsupported .lbl {{ color: #eb6263; }}
+.tg-claim.recommend .lbl {{ color: var(--accent); }}
+.tg-claim .risk {{ color: #fbb315; font-size: .8rem; margin-top: 4px; }}
+.tg-claim .vw {{ color: #eb6263; font-size: .76rem; margin-top: 3px; }}
+.tg-ref {{ display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: .72rem; padding: 0 6px;
+  margin: 2px 4px 0 0; border-radius: 4px; border: 1px solid rgba(83,197,86,.45); color: #9fe3a1; }}
+.tg-ref.bad {{ border-color: rgba(235,98,99,.5); color: #eb6263; text-decoration: line-through; }}
+.tg-alert {{ border-radius: 10px; padding: 10px 14px; margin: 8px 0; font-size: .84rem;
+  border: 1px solid rgba(251,179,21,.45); background: rgba(251,179,21,.07); }}
+.tg-alert.danger {{ border-color: rgba(235,98,99,.5); background: rgba(235,98,99,.07); }}
 @media (max-width: 640px) {{
   .block-container {{ padding-left: 16px; padding-right: 16px; }}
   .tg-kpi .value {{ font-size: 1.45rem; }}

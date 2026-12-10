@@ -142,6 +142,108 @@ def test_timeline_event_navigates_to_detection_and_graph(app_env):
     assert at.session_state["graph_inspect"]
 
 
+def _ai_page(at: AppTest) -> AppTest:
+    at.switch_page("views/assistant.py").run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _dets():
+    from threatgraph.detection.engine import load_detections
+    from threatgraph.ui import state
+    return load_detections(state.store())
+
+
+def test_assistant_without_api_key(app_env, monkeypatch):
+    from tests import fake_ai
+    fake = fake_ai.install(monkeypatch, lambda kw: {}, api_key=None)
+    at = _ai_page(_loaded_app())
+    text = _text(at)
+    assert "The AI assistant is not configured" in text and "ANTHROPIC_API_KEY" in text
+    assert "Claude Pro/Max subscription does not provide API access" in text
+    assert at.button(key="ai_sq_0").disabled and at.button(key="ai_gen_report").disabled
+    assert any("CONFIRMED FINDINGS" in c.value for c in at.code)       # evidence still inspectable
+    assert "not configured" in _text(at)                                # sidebar status
+    for page in ("views/dashboard.py", "views/graph.py", "views/timeline.py"):   # rest of the app unaffected
+        at.switch_page(page).run()
+        assert not at.exception, (page, at.exception)
+    assert fake.calls == []
+
+
+def test_assistant_answers_with_validated_evidence(app_env, monkeypatch):
+    from tests import fake_ai
+    at = _loaded_app()
+    fake_ai.install(monkeypatch, lambda kw: fake_ai.grounded_answer(_dets()))
+    at = _ai_page(at)
+    at.button(key="ai_sq_0").click().run()
+    assert not at.exception, at.exception
+    text = _text(at)
+    assert "What happened in this attack?" in text
+    for label in ("CONFIRMED", "INFERRED", "HYPOTHESIS", "RECOMMENDATION · IMMEDIATE", "Before acting"):
+        assert label in text, label
+    assert "✓ PROCCHAIN-" in text
+    # A reference opens the corresponding finding.
+    ref = next(b for b in at.button if b.key and b.key.startswith("ai_ref_0_f_"))
+    ref.click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["selected_detection"] == ref.key.removeprefix("ai_ref_0_f_")
+
+
+def test_assistant_flags_fabricated_evidence(app_env, monkeypatch):
+    from tests import fake_ai
+    at = _loaded_app()
+    fake_ai.install(monkeypatch, lambda kw: fake_ai.fabricated_answer(_dets()))
+    at = _ai_page(at)
+    at.button(key="ai_sq_1").click().run()
+    assert not at.exception, at.exception
+    text = _text(at)
+    assert "UNSUPPORTED" in text and 'class="tg-ref bad"' in text and "AUTH-999999" in text
+    assert "Validation" in text and "6.6.6.6" in text
+    assert not any(b.key and "AUTH-999999" in b.key for b in at.button)   # fake IDs never become links
+
+
+def test_assistant_rate_limit_is_reported_and_app_keeps_working(app_env, monkeypatch):
+    import anthropic
+    from tests import fake_ai
+    at = _loaded_app()
+    fake_ai.install(monkeypatch, fake_ai.raising(fake_ai.api_error(anthropic.RateLimitError, 429)))
+    at = _ai_page(at)
+    at.button(key="ai_sq_2").click().run()
+    assert not at.exception, at.exception
+    assert any("rate limit" in e.value for e in at.error)
+    at.switch_page("views/detections.py").run()
+    assert not at.exception, at.exception
+
+
+def test_incident_report_and_exports(app_env, monkeypatch):
+    from tests import fake_ai
+    at = _loaded_app()
+    fake = fake_ai.install(monkeypatch, lambda kw: fake_ai.report_data(_dets()))
+    at = _ai_page(at)
+    at.button(key="ai_gen_report").click().run()
+    assert not at.exception, at.exception
+    text = _text(at)
+    for heading in ("Executive summary", "Incident timeline", "Credential compromise", "Lateral movement",
+                    "Recommended containment actions", "Recommended follow-up investigations"):
+        assert heading in text, heading
+    assert "ghost-user" in text                                          # flagged in validation notes only
+    assert fake.calls and fake.calls[0]["output_config"]["effort"] == "high"
+    keys = {b.key for b in at.get("download_button")}
+    assert {"ai_dl_md", "ai_dl_pdf"} <= keys
+
+
+def test_ask_assistant_from_a_finding(app_env, monkeypatch):
+    from tests import fake_ai
+    at = _loaded_app()
+    fake = fake_ai.install(monkeypatch, lambda kw: fake_ai.grounded_answer(_dets()))
+    at.switch_page("views/detections.py").run()
+    det = at.session_state["selected_detection"]
+    at.button(key=f"det_ai_{det}").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["ai_focus"] == det
+    assert fake.calls and det in fake.calls[0]["messages"][0]["content"]
+
+
 def test_reset_requires_confirmation_and_empties_graph(app_env):
     at = _loaded_app()
     at.sidebar.button(key="sidebar_reset").click().run()

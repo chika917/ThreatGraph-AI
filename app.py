@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import streamlit as st  # noqa: E402
 
+from threatgraph.config import load_settings  # noqa: E402
 from threatgraph.ui import state  # noqa: E402
 from threatgraph.ui.theme import esc, inject_css  # noqa: E402
 
@@ -23,6 +24,7 @@ pages = st.navigation([
     st.Page("views/detections.py", title="Detections", icon=":material/gpp_maybe:"),
     st.Page("views/graph.py", title="Attack graph", icon=":material/hub:"),
     st.Page("views/timeline.py", title="Timeline", icon=":material/timeline:"),
+    st.Page("views/assistant.py", title="AI investigation", icon=":material/psychology:"),
 ])
 
 with st.sidebar:
@@ -38,7 +40,8 @@ with st.sidebar:
         f'<div class="tg-status"><span class="tg-dot" style="background:{"#53c556" if live else "#9c9c9c"}"></span>'
         f'<b>{"Data loaded" if live else "No data loaded"}</b><br>'
         f'Events <b>{info["events"]:,}</b> · Nodes <b>{info["nodes"]:,}</b> · Rels <b>{info["relationships"]:,}</b><br>'
-        f'Findings <b>{info["detections"]}</b> · Last detection run <b>{esc(run_time)}</b></div>',
+        f'Findings <b>{info["detections"]}</b> · Last detection run <b>{esc(run_time)}</b><br>'
+        f'AI assistant <b>{"ready" if load_settings().ai_configured else "not configured (optional)"}</b></div>',
         unsafe_allow_html=True)
     st.write("")
     if st.button("Load Demo Scenario", type="primary", icon=":material/play_arrow:", width="stretch",

@@ -32,7 +32,12 @@ def status() -> dict:
 
 
 PAGES = {"dashboard": "views/dashboard.py", "detections": "views/detections.py",
-         "graph": "views/graph.py", "timeline": "views/timeline.py"}
+         "graph": "views/graph.py", "timeline": "views/timeline.py", "assistant": "views/assistant.py"}
+
+
+def open_assistant(*, detection: str | None = None, question: str | None = None) -> None:
+    st.session_state["ai_request"] = {"detection": detection, "question": question}
+    st.switch_page(PAGES["assistant"])
 
 
 def open_detection(detection_id: str) -> None:
@@ -54,7 +59,7 @@ def open_timeline(*, detection: str | None = None, entity: str | None = None, ev
 def clear_investigation_state() -> None:
     """Forget selections/filters that point at data which no longer exists (after load/reset)."""
     for k in list(st.session_state.keys()):
-        if k == "selected_detection" or str(k).startswith(("graph_", "tl_")):
+        if k == "selected_detection" or str(k).startswith(("graph_", "tl_", "ai_")):
             del st.session_state[k]
 
 
