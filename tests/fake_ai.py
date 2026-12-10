@@ -35,31 +35,46 @@ class _Stream:
 class FakeClient:
     calls: list[dict[str, Any]] = []
 
-    def __init__(self, responder: Callable[[dict], Any], stop_reason: str = "end_turn"):
-        self._responder, self._stop = responder, stop_reason
+    def __init__(self, responder: Callable[[dict], Any], stop_reason: str = "end_turn",
+                 fallback: tuple[str, str, str | None] | None = None):
+        self._responder, self._stop, self._fallback = responder, stop_reason, fallback
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
 
     def _stream(self, **kwargs):
         FakeClient.calls.append(kwargs)
         out = self._responder(kwargs)
         text = out if isinstance(out, str) else json.dumps(out)
+        content = [SimpleNamespace(type="thinking", thinking="")]
+        iterations = [SimpleNamespace(type="message")]
+        model = kwargs["model"]
+        if self._fallback:                     # shape documented for server-side fallback responses
+            src, dst, category = self._fallback
+            content.append(SimpleNamespace(type="fallback", from_=SimpleNamespace(model=src),
+                                           to=SimpleNamespace(model=dst),
+                                           trigger=SimpleNamespace(type="refusal", category=category)))
+            iterations.append(SimpleNamespace(type="fallback_message"))
+            model = dst
+        content.append(SimpleNamespace(type="text", text=text))
         message = SimpleNamespace(
-            stop_reason=self._stop, stop_details=SimpleNamespace(category="cyber") if self._stop == "refusal" else None,
-            content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
-            model=kwargs["model"],
+            stop_reason=self._stop,
+            stop_details=SimpleNamespace(type="refusal", category="cyber",
+                                         explanation="Request resembles offensive security content.")
+            if self._stop == "refusal" else None,
+            content=content, model=model,
             usage=SimpleNamespace(input_tokens=1200, output_tokens=300, cache_read_input_tokens=0,
-                                  cache_creation_input_tokens=1000, iterations=[]))
+                                  cache_creation_input_tokens=1000, iterations=iterations))
         return _Stream(message)
 
 
 def install(monkeypatch, responder: Callable[[dict], Any], stop_reason: str = "end_turn",
-            api_key: str | None = "sk-ant-test-not-a-real-key") -> type[FakeClient]:
+            api_key: str | None = "sk-ant-test-not-a-real-key",
+            fallback: tuple[str, str, str | None] | None = None) -> type[FakeClient]:
     FakeClient.calls = []
     if api_key is None:
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     else:
         monkeypatch.setenv("ANTHROPIC_API_KEY", api_key)
-    monkeypatch.setattr(ai_client, "client_factory", lambda settings: FakeClient(responder, stop_reason))
+    monkeypatch.setattr(ai_client, "client_factory", lambda settings: FakeClient(responder, stop_reason, fallback))
     return FakeClient
 
 

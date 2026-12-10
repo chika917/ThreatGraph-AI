@@ -138,6 +138,9 @@ section[data-testid="stSidebar"] {{ border-right: 1px solid var(--border); }}
 .tg-claim.inferred {{ border: 1px dashed rgba(251,179,21,.6); }}
 .tg-claim.hypothesis {{ border: 1px dashed rgba(152,135,239,.6); }}
 .tg-claim.unsupported {{ border: 1px solid rgba(235,98,99,.6); opacity: .85; }}
+.tg-claim.unverified {{ border: 1px dashed rgba(241,138,89,.75); }}
+.tg-claim.unverified .lbl {{ color: #f18a59; }}
+.tg-claim.flagged {{ box-shadow: inset 0 0 0 1px rgba(235,98,99,.55); }}
 .tg-claim.recommend {{ background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border-left: 3px solid var(--accent); }}
 .tg-claim .lbl {{ font-size: .62rem; font-weight: 700; letter-spacing: .09em; margin-right: 8px; }}
 .tg-claim.confirmed .lbl {{ color: #53c556; }}
@@ -224,7 +227,7 @@ def attack_chain(stages: list[dict]) -> str:
 def link_item(link: dict) -> str:
     """One rule-derived evidence link, labelled OBSERVED or INFERRED so the two are never confused."""
     observed = link["kind"] == "observed"
-    label = "OBSERVED IN LOGS" if observed else "INFERRED - NOT DIRECTLY OBSERVED"
+    label = "OBSERVED IN A LOG RECORD" if observed else "INFERRED - NOT DIRECTLY OBSERVED"
     return (f'<div class="tg-ev {"direct" if observed else "inferred"}"><span class="lbl">{label}</span>'
             f'<span class="tg-mono">{esc(link["relation"])}</span> · {esc(link["basis"])}'
             f'{" <span class=tg-note>(" + esc(link["detection"]) + ")</span>" if link.get("detection") else ""}</div>')

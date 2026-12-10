@@ -28,6 +28,15 @@ def _env_float(name: str, default: float) -> float:
         raise ValueError(f"Environment variable {name} must be a number, got {raw!r}") from exc
 
 
+def _env_choice(name: str, choices: tuple[str, ...], default: str) -> str:
+    raw = (os.getenv(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw not in choices:
+        raise ValueError(f"Environment variable {name} must be one of {', '.join(choices)}, got {raw!r}")
+    return raw
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path
@@ -36,6 +45,11 @@ class Settings:
     claude_model: str
     anthropic_api_key: str | None = field(default=None, repr=False)
     ai_timeout_s: float = 180.0
+    ai_fallback: str = "default"        # "default": Anthropic's per-category refusal fallback; "off": none
+
+    @property
+    def ai_fallback_enabled(self) -> bool:
+        return self.ai_fallback == "default"
 
     @property
     def ai_configured(self) -> bool:
@@ -55,6 +69,7 @@ def load_settings() -> Settings:
         claude_model=os.getenv("THREATGRAPH_CLAUDE_MODEL") or "claude-opus-5-5",
         anthropic_api_key=(os.getenv("ANTHROPIC_API_KEY") or "").strip() or None,
         ai_timeout_s=_env_float("THREATGRAPH_AI_TIMEOUT_S", 180.0),
+        ai_fallback=_env_choice("THREATGRAPH_AI_FALLBACK", ("default", "off"), "default"),
     )
 
 

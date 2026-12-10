@@ -18,12 +18,13 @@ from threatgraph.ai.schemas import REPORT_SECTIONS
 from threatgraph.ai.validate import VClaim, VRec
 from threatgraph.detection.models import Detection
 
-LABELS = {"confirmed": "CONFIRMED", "inferred": "INFERRED", "hypothesis": "HYPOTHESIS",
-          "unsupported": "UNSUPPORTED"}
-LEGEND = ("Labels: CONFIRMED = stated by a rule finding or a logged event, references verified in the graph; "
-          "INFERRED = supported by the evidence but not proven by it; HYPOTHESIS = analyst-assistant reasoning "
-          "beyond the evidence; UNSUPPORTED = labelled confirmed by the model but citing no valid evidence. "
-          "RECOMMENDATION items are advice, not evidence.")
+LABELS = {"confirmed": "CONFIRMED", "unverified": "PARTLY VERIFIED", "inferred": "INFERRED",
+          "hypothesis": "HYPOTHESIS", "unsupported": "UNSUPPORTED"}
+LEGEND = ("Labels: CONFIRMED = stated by a rule finding or a logged event, every reference and identifier verified "
+          "in the graph; PARTLY VERIFIED = the model called it confirmed but some of what it cites or names could "
+          "not be verified; INFERRED = supported by the evidence but not proven by it; HYPOTHESIS = "
+          "analyst-assistant reasoning beyond the evidence; UNSUPPORTED = the model called it confirmed but it cites "
+          "no valid evidence. RECOMMENDATION items are advice, not evidence.")
 
 
 def _refs(c: VClaim) -> str:
@@ -53,6 +54,8 @@ def report_blocks(report: Report, detections: list[Detection]) -> list[tuple[str
                       f"{run.created_at.astimezone(timezone.utc):%Y-%m-%d %H:%M UTC}, from evidence retrieved from the "
                       f"Relate graph ({run.evidence.get('findings', 0)} findings, "
                       f"{run.evidence.get('events_citable', 0)} citable events). Review before distribution."))
+    if run.fallback_used:
+        b.append(("note", f"Model fallback: {run.fallback_note}"))
     b.append(("note", LEGEND))
     b.append(("h2", "Executive summary"))
     b += [("li", _claim_line(c)) for c in report.sections["executive_summary"]] or [("p", "No statement.")]

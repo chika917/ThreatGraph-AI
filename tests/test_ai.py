@@ -197,8 +197,10 @@ def test_fabricated_references_are_removed_and_flagged(monkeypatch, ai_env):
     assert not fake_claim.valid_refs
     assert {r.id for r in fake_claim.refs if not r.valid} == {"BRUTE-DEADBEEF", "AUTH-999999"}
     assert {e.id for e in fake_claim.entities if not e.valid} == {"WS-999", "6.6.6.6"}
-    assert mixed.kind == "confirmed" and [r.id for r in mixed.valid_refs] == [dets[0].id]
-    assert any("NET-123456" in w for w in mixed.warnings)          # fake ID named only in the text
+    # One real finding plus one fabricated event: no longer shown as confirmed.
+    assert mixed.kind == "unverified" and mixed.original_kind == "confirmed"
+    assert [r.id for r in mixed.valid_refs] == [dets[0].id]
+    assert sum("NET-123456" in w for w in mixed.warnings) == 1     # flagged once, not twice
     assert bare.kind == "unsupported" and any("mallory" in w for w in bare.warnings)
     assert any("6.6.6.6" in w and "WS-999" in w and "AUTH-999999" in w for w in ans.warnings)
     assert ans.recommendations[0].warnings and not any(r.valid for r in ans.recommendations[0].refs)
@@ -218,6 +220,170 @@ def test_real_id_not_supplied_as_evidence_is_rejected(monkeypatch, ai_env):
     ans = ask(store, "What happened?", detections=dets)
     assert ans.claims[0].kind == "unsupported"
     assert "not in the evidence supplied" in ans.claims[0].warnings[0]
+
+
+def _one_claim(store, dets, monkeypatch, text, kind="confirmed", findings=None, events=None, entities=None,
+               extra=None):
+    answer = fake_ai.grounded_answer(dets)
+    answer["claims"] = [{"kind": kind, "text": text,
+                         "finding_ids": findings if findings is not None else [dets[0].id],
+                         "event_ids": events if events is not None else dets[0].event_ids[:1],
+                         "entities": entities or []}]
+    answer["summary"] = "See the claim."
+    answer["recommendations"] = []
+    answer.update(extra or {})
+    fake_ai.install(monkeypatch, lambda kw: answer)
+    return ask(store, "What happened?", detections=dets)
+
+
+def test_fabricated_username_in_prose_is_flagged(monkeypatch, ai_env):
+    store, dets = ai_env
+    ans = _one_claim(store, dets, monkeypatch,
+                     "The attacker then logged on as mallory2 and used the account jdoe to reach CORP\\eve.")
+    c = ans.claims[0]
+    assert c.kind == "unverified"                                   # had valid refs, but invented names
+    joined = " ".join(c.warnings)
+    for name in ("mallory2", "jdoe", "eve"):
+        assert name in joined, name
+    assert any("PARTLY VERIFIED" in w for w in ans.warnings)
+
+
+def test_capitalised_fabricated_username_is_flagged(monkeypatch, ai_env):
+    store, dets = ai_env
+    c = _one_claim(store, dets, monkeypatch, "Credentials of user Mallory were reused.").claims[0]
+    assert c.kind == "unverified" and "Mallory" in " ".join(c.warnings)
+
+
+def test_fabricated_hosts_domains_processes_and_times_in_prose(monkeypatch, ai_env):
+    store, dets = ai_env
+    c = _one_claim(store, dets, monkeypatch,
+                   "At 03:14:15 the attacker pivoted to host FIN-SRV-07 and WS-099, ran mimikatz.exe and "
+                   "contacted evil-cdn.example.com from 10.66.66.66.").claims[0]
+    joined = " ".join(c.warnings)
+    for token in ("03:14:15", "FIN-SRV-07", "WS-099", "mimikatz.exe", "evil-cdn.example.com", "10.66.66.66"):
+        assert token in joined, token
+    assert c.kind == "unverified"
+
+
+def test_real_identifiers_and_ordinary_wording_raise_no_false_alarms(monkeypatch, ai_env, ground_truth):
+    store, dets = ai_env
+    gt = ground_truth
+    r1 = next(d for d in dets if d.rule_id == "TG-R1")
+    text = (f"The account {gt['compromised_admin']} on host {gt['lateral_targets'][0]} was used after the user "
+            f"{gt['victim_user']} opened the document; {gt['victim_host']} ({gt['victim_ip']}) resolved "
+            f"{gt['c2']['domain']} and contacted {gt['c2']['ip']} via powershell.exe at {r1.first_seen:%H:%M:%S}. "
+            "Enforce account lockout, review host firewall rules and server logs, and run user awareness "
+            "training (e.g. for T1059.001; rule TG-R1).")
+    c = _one_claim(store, dets, monkeypatch, text, findings=[r1.id], events=r1.event_ids[:1],
+                   entities=[gt["compromised_admin"], gt["victim_host"]]).claims[0]
+    assert c.warnings == [] and c.kind == "confirmed", c.warnings
+
+
+def test_entity_that_exists_but_was_not_supplied_is_rejected(monkeypatch, ai_env):
+    store, dets = ai_env
+    pack = build_evidence(store, "", dets)
+    hidden = next(h for h in sorted(pack.entities["Host"])
+                  if not re.search(rf"(?<![\w.-]){re.escape(h.lower())}(?![\w-])", pack.text.lower()))
+    c = _one_claim(store, dets, monkeypatch, f"The attacker also touched {hidden}.", entities=[hidden]).claims[0]
+    assert c.kind == "unverified"
+    assert any("not in the evidence supplied" in w for w in c.warnings)
+
+
+def test_unsupported_confirmed_claim(monkeypatch, ai_env):
+    store, dets = ai_env
+    c = _one_claim(store, dets, monkeypatch, "The attacker exfiltrated payroll data.", findings=[], events=[]).claims[0]
+    assert c.kind == "unsupported" and c.original_kind == "confirmed"
+
+
+def test_inference_with_fabricated_identifier_stays_inferred_but_is_flagged(monkeypatch, ai_env):
+    store, dets = ai_env
+    c = _one_claim(store, dets, monkeypatch, "rclone.exe probably also reached 203.0.113.250.",
+                   kind="inferred").claims[0]
+    assert c.kind == "inferred" and c.warnings and "203.0.113.250" in c.warnings[0]
+
+
+def test_evidence_gap_notes_are_scanned(monkeypatch, ai_env):
+    store, dets = ai_env
+    ans = _one_claim(store, dets, monkeypatch, f"{dets[0].title}.",
+                     extra={"evidence_gaps": ["No proxy logs for host WS-777."]})
+    assert any("WS-777" in w for w in ans.warnings)
+
+
+def test_report_timeline_with_fabricated_timestamp(monkeypatch, ai_env):
+    store, dets = ai_env
+    data = fake_ai.report_data(dets)
+    data["timeline"][0]["time"] = "2026-11-24 04:44:44 UTC"
+    fake_ai.install(monkeypatch, lambda kw: data)
+    rep = generate_report(store, detections=dets)
+    assert rep.timeline[0].kind == "unverified"
+    assert any("04:44:44" in w for w in rep.timeline[0].warnings)
+
+
+# =========================================================================== refusal fallback
+
+def test_fallback_is_recorded_and_explained(monkeypatch, ai_env):
+    store, dets = ai_env
+    fake_ai.install(monkeypatch, lambda kw: fake_ai.grounded_answer(dets),
+                    fallback=("claude-opus-5-5", "claude-opus-4-8", "cyber"))
+    ans = ask(store, "What happened?", detections=dets)
+    assert ans.run.fallback_used and ans.run.model == "claude-opus-4-8"
+    assert ans.run.fallbacks == [{"from": "claude-opus-5-5", "to": "claude-opus-4-8", "category": "cyber"}]
+    note = ans.run.fallback_note
+    assert "claude-opus-5-5 declined" in note and "cyber" in note and "claude-opus-4-8" in note
+    assert all(r.valid for r in ans.references)                    # same validation applies
+
+
+def test_fallback_can_be_turned_off(monkeypatch, ai_env):
+    store, dets = ai_env
+    monkeypatch.setenv("THREATGRAPH_AI_FALLBACK", "off")
+    fake = fake_ai.install(monkeypatch, lambda kw: fake_ai.grounded_answer(dets))
+    ask(store, "What happened?", detections=dets)
+    assert "fallbacks" not in fake.calls[0] and "betas" not in fake.calls[0]
+
+
+def test_invalid_fallback_setting_is_rejected(monkeypatch):
+    monkeypatch.setenv("THREATGRAPH_AI_FALLBACK", "retry-everything")
+    with pytest.raises(ValueError):
+        load_settings()
+
+
+def test_refusal_keeps_category_and_explanation(monkeypatch, ai_env):
+    store, dets = ai_env
+    fake_ai.install(monkeypatch, lambda kw: fake_ai.grounded_answer(dets), stop_reason="refusal",
+                    fallback=("claude-opus-5-5", "claude-opus-4-8", "cyber"))
+    with pytest.raises(ai_client.AIError) as err:
+        ask(store, "What happened?", detections=dets)
+    e = err.value
+    assert e.kind == "refusal" and not e.retryable
+    assert e.details["category"] == "cyber" and "offensive security" in e.details["explanation"]
+    assert "refusal stands" in e.message and "claude-opus-5-5 -> claude-opus-4-8" in e.message
+    assert "does not retry refusals itself" in e.message
+
+
+# =========================================================================== API configuration
+
+def test_api_configuration_limits():
+    s = load_settings()
+    assert s.claude_model == "claude-opus-5-5"         # verified against Anthropic's models overview
+    assert s.ai_timeout_s > 0
+    from threatgraph.ai import assistant
+    import inspect
+    src = inspect.getsource(assistant)
+    for n in re.findall(r"max_tokens=(\d+)", src):
+        assert int(n) <= 128_000                       # model's documented max output
+    # Structured-output schema rules: every object closes additionalProperties and requires all its fields.
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False
+                assert set(node["required"]) == set(node["properties"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(ANSWER_SCHEMA)
+    walk(REPORT_SCHEMA)
 
 
 # =========================================================================== prompt injection

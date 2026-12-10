@@ -2,10 +2,18 @@
 
 * The key comes from settings (ANTHROPIC_API_KEY in the environment or .env).
   Without it, ``AIUnavailable`` is raised and the rest of the app is unaffected.
+* Model: ``claude-opus-5-5`` by default (verified against Anthropic's models
+  overview: current, 1M context, 128K max output, structured outputs supported).
 * Output is constrained to a JSON schema (``output_config.format``) and parsed.
-* Server-side refusal fallback is enabled (``fallbacks="default"``): if the
-  model's safety classifier declines - security logs can look like attack
-  content - the API retries on a fallback model inside the same call.
+* Refusal fallback (THREATGRAPH_AI_FALLBACK=default, the default): Anthropic's
+  server-side ``fallbacks="default"`` re-runs a request on the fallback model
+  Anthropic recommends ONLY when a safety classifier declined it and that
+  refusal category has a recommended fallback; "for categories with no
+  recommended fallback, the refusal stands" (Anthropic docs). Rate limits and
+  server errors are never retried this way. The app chooses no fallback model
+  itself. Every handoff (from-model, to-model, refusal category) is kept and
+  shown to the analyst; a final refusal keeps its category and explanation.
+  Set THREATGRAPH_AI_FALLBACK=off to disable it entirely.
 * The SDK retries transient errors (429 / 5xx / connection) itself; whatever
   still fails is turned into an ``AIError`` with an analyst-readable message.
 * The assistant has no tools: it cannot run commands or write to the graph.
@@ -27,9 +35,10 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 class AIError(Exception):
     """A failed assistant request. ``kind`` lets the UI choose a message; ``retryable`` a retry button."""
 
-    def __init__(self, kind: str, message: str, retryable: bool = False):
+    def __init__(self, kind: str, message: str, retryable: bool = False, details: dict | None = None):
         super().__init__(message)
         self.kind, self.message, self.retryable = kind, message, retryable
+        self.details = details or {}
 
 
 class AIUnavailable(AIError):
@@ -41,10 +50,38 @@ class AIUnavailable(AIError):
 @dataclass
 class AIResult:
     data: dict[str, Any]
-    model: str
+    model: str                                   # the model that actually produced the answer
     usage: dict[str, int] = field(default_factory=dict)
-    fallback_used: bool = False
+    fallbacks: list[dict[str, Any]] = field(default_factory=list)   # [{from, to, category}]
+    requested_model: str = ""
     elapsed_s: float = 0.0
+
+    @property
+    def fallback_used(self) -> bool:
+        return bool(self.fallbacks) or (bool(self.requested_model) and self.model != self.requested_model)
+
+
+def _attr(obj: Any, *names: str) -> Any:
+    for n in names:
+        obj = getattr(obj, n, None) if not isinstance(obj, dict) else obj.get(n)
+        if obj is None:
+            return None
+    return obj
+
+
+def fallback_events(message: Any) -> list[dict[str, Any]]:
+    """The model handoffs recorded in a response (``fallback`` content blocks), with their refusal category."""
+    out = []
+    for block in getattr(message, "content", None) or []:
+        if _attr(block, "type") == "fallback":
+            out.append({"from": _attr(block, "from_", "model") or _attr(block, "from", "model"),
+                        "to": _attr(block, "to", "model"),
+                        "category": _attr(block, "trigger", "category")})
+    if not out:   # sticky routing: a later turn may carry no block, only a fallback_message iteration
+        iterations = _attr(message, "usage", "iterations") or []
+        if any(_attr(i, "type") == "fallback_message" for i in iterations):
+            out.append({"from": None, "to": _attr(message, "model"), "category": None})
+    return out
 
 
 def _default_factory(settings: Settings) -> Any:
@@ -89,24 +126,35 @@ def call_structured(settings: Settings, *, system: list[dict], user: str, schema
         raise AIUnavailable()
     client = client_factory(settings)
     t0 = time.perf_counter()
+    request: dict[str, Any] = dict(
+        model=settings.claude_model,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+    )
+    if settings.ai_fallback_enabled:
+        request.update(betas=[FALLBACK_BETA], fallbacks="default")
     try:
-        with client.beta.messages.stream(
-            model=settings.claude_model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": user}],
-            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
-        ) as stream:
+        with client.beta.messages.stream(**request) as stream:
             message = stream.get_final_message()
     except anthropic.APIError as exc:
         raise _translate(exc) from exc
 
+    handoffs = fallback_events(message)
     if message.stop_reason == "refusal":
-        category = getattr(getattr(message, "stop_details", None), "category", None)
-        raise AIError("refusal", "The model declined this request" + (f" ({category})" if category else "")
-                      + ". Try rephrasing the question.")
+        category = _attr(message, "stop_details", "category")
+        explanation = _attr(message, "stop_details", "explanation")
+        chain = ", ".join(f"{h['from'] or '?'} -> {h['to'] or '?'}" for h in handoffs)
+        msg = ("Claude declined this request" + (f" (refusal category: {category})" if category else "") + "."
+               + (f" Reason given: {explanation}" if explanation else "")
+               + (f" Anthropic's server-side fallback was tried ({chain}) and the refusal stands."
+                  if handoffs else
+                  " No fallback applies to this refusal, so it stands." if settings.ai_fallback_enabled else
+                  " Refusal fallback is turned off (THREATGRAPH_AI_FALLBACK=off).")
+               + " Rephrase the question; the app does not retry refusals itself.")
+        raise AIError("refusal", msg, details={"category": category, "explanation": explanation,
+                                                "fallbacks": handoffs, "model": _attr(message, "model")})
     if message.stop_reason == "max_tokens":
         raise AIError("truncated", "The answer was too long and was cut off. Ask a narrower question.",
                       retryable=True)
@@ -119,10 +167,9 @@ def call_structured(settings: Settings, *, system: list[dict], user: str, schema
         raise AIError("invalid_output", "The model's answer was not valid JSON.", retryable=True) from exc
 
     usage = getattr(message, "usage", None)
-    iterations = getattr(usage, "iterations", None) or []
     return AIResult(
-        data=data, model=getattr(message, "model", settings.claude_model),
+        data=data, model=getattr(message, "model", None) or settings.claude_model,
+        requested_model=settings.claude_model,
         usage={k: getattr(usage, k, 0) or 0 for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
                                                       "cache_creation_input_tokens")} if usage else {},
-        fallback_used=any(getattr(i, "type", "") == "fallback_message" for i in iterations),
-        elapsed_s=time.perf_counter() - t0)
+        fallbacks=handoffs, elapsed_s=time.perf_counter() - t0)

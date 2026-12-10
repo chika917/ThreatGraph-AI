@@ -172,7 +172,8 @@ with right:
     if edge:
         a, b = view.nodes[edge.source], view.nodes[edge.target]
         status = ("INFERRED - not directly observed" if edge.evidence == "inferred" else
-                  "Observed in a log record (rule-derived link)" if not edge.stored else "Relationship stored in Relate")
+                  "OBSERVED in a log record (rule-derived link)" if not edge.stored else
+                  "OBSERVED - relationship stored in Relate")
         st.markdown(f'<span class="tg-kind">Relationship</span><span class="tg-tag '
                     f'{"inferred" if edge.evidence == "inferred" else "confirmed"}">{esc(status)}</span>'
                     f'<h3 style="margin:.4rem 0 .2rem 0;font-size:1.05rem">{esc(a.name)} '

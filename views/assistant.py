@@ -14,9 +14,12 @@ from threatgraph.investigate.graph import node_id
 from threatgraph.ui import data, state
 from threatgraph.ui.theme import SEVERITY, esc, note, page_header, section, severity_badge
 
-LABEL = {"confirmed": "CONFIRMED", "inferred": "INFERRED", "hypothesis": "HYPOTHESIS", "unsupported": "UNSUPPORTED"}
-GROUPS = [("confirmed", "Confirmed by evidence"), ("inferred", "Inferred - not directly observed"),
-          ("hypothesis", "Hypotheses"), ("unsupported", "Unsupported - removed from the evidence trail")]
+LABEL = {"confirmed": "CONFIRMED", "unverified": "PARTLY VERIFIED", "inferred": "INFERRED",
+         "hypothesis": "HYPOTHESIS", "unsupported": "UNSUPPORTED"}
+GROUPS = [("confirmed", "Confirmed by evidence"),
+          ("unverified", "Partly verified - some of what it cites could not be verified; not confirmed"),
+          ("inferred", "Inferred - not directly observed"), ("hypothesis", "Hypotheses"),
+          ("unsupported", "Unsupported - no valid evidence; do not rely on these")]
 
 page_header("Investigation", "AI investigation",
             "Ask about this incident. Each answer is built only from evidence retrieved from Relate, and every "
@@ -54,7 +57,8 @@ def ref_chip(r: Ref) -> str:
 def claim_html(c: VClaim, prefix: str = "") -> str:
     chips = "".join(ref_chip(r) for r in c.refs) + "".join(ref_chip(e) for e in c.entities if not e.valid)
     warn = "".join(f'<div class="vw">⚠ {esc(w)}</div>' for w in c.warnings)
-    return (f'<div class="tg-claim {c.kind}"><span class="lbl">{LABEL[c.kind]}</span>{prefix}{esc(c.text)}'
+    flagged = " flagged" if c.warnings and c.kind in ("inferred", "hypothesis") else ""
+    return (f'<div class="tg-claim {c.kind}{flagged}"><span class="lbl">{LABEL[c.kind]}</span>{prefix}{esc(c.text)}'
             f'{"<div>" + chips + "</div>" if chips else ""}{warn}</div>')
 
 
@@ -90,7 +94,7 @@ def run_meta(run, extra: str = "") -> str:
     ev = run.evidence
     cache = run.usage.get("cache_read_input_tokens", 0)
     return (f"{run.created_at.astimezone(timezone.utc):%H:%M:%S UTC} · {esc(run.model)}"
-            f"{' (refusal fallback model)' if run.fallback_used else ''} · grounded on {ev.get('findings', 0)} "
+            f"{' (via refusal fallback)' if run.fallback_used else ''} · grounded on {ev.get('findings', 0)} "
             f"findings, {ev.get('events_citable', 0)} citable events, {ev.get('raw_lines', 0)} raw log lines "
             f"(retrieved in {ev.get('retrieval_ms', 0)} ms) · answered in {run.elapsed_s:.1f}s"
             f"{f' · {cache:,} cached tokens' if cache else ''}{extra}")
@@ -102,6 +106,7 @@ def render_answer(a: Answer, idx: int) -> None:
                 + (f'<div class="tg-alert danger"><b>⚠ Summary contains identifiers not found in the evidence - '
                    f'do not rely on it.</b><br>{esc(a.summary)}</div>' if shaky else
                    f'<div class="tg-why">{esc(a.summary)}</div>'), unsafe_allow_html=True)
+    fallback_alert(a.run)
     if a.warnings:
         st.markdown('<div class="tg-alert"><b>Validation</b><br>' + "<br>".join(esc(w) for w in a.warnings)
                     + "</div>", unsafe_allow_html=True)
@@ -133,6 +138,12 @@ def render_answer(a: Answer, idx: int) -> None:
                 ss["ai_pending"] = q
                 st.rerun()
     st.caption(run_meta(a.run))
+
+
+def fallback_alert(run) -> None:
+    if run.fallback_used:
+        st.markdown(f'<div class="tg-alert"><b>Model fallback.</b> {esc(run.fallback_note)}</div>',
+                    unsafe_allow_html=True)
 
 
 def ai_error(exc: AIError) -> None:
@@ -171,9 +182,10 @@ with tab_ask:
                                           type="tertiary"):
             ss["ai_history"] = []
             st.rerun()
-        note("Answers cite only verified evidence. Labels: CONFIRMED (backed by a finding or log record), "
-             "INFERRED (supported, not proven), HYPOTHESIS (the assistant's reasoning), UNSUPPORTED (citation "
-             "failed validation).")
+        note("Every citation and identifier is checked against the evidence and the graph. Labels: CONFIRMED "
+             "(everything it cites checked out), PARTLY VERIFIED (some of it did not), INFERRED (supported, not "
+             "proven), HYPOTHESIS (the assistant's reasoning), UNSUPPORTED (no valid evidence). Struck-out chips "
+             "failed validation.")
 
     with left:
         with st.form("ai_form", clear_on_submit=True, border=False):
@@ -229,6 +241,7 @@ with tab_report:
                            mime="application/pdf", icon=":material/picture_as_pdf:", key="ai_dl_pdf", width="stretch")
         st.markdown(f'<h2 style="margin:.6rem 0 .2rem 0;font-size:1.35rem">{esc(rep.title)}</h2>'
                     f'<div class="tg-note">AI-generated draft · {run_meta(rep.run)}</div>', unsafe_allow_html=True)
+        fallback_alert(rep.run)
         if rep.warnings:
             st.markdown('<div class="tg-alert"><b>Validation</b><br>' + "<br>".join(esc(w) for w in rep.warnings)
                         + "</div>", unsafe_allow_html=True)

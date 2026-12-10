@@ -31,12 +31,29 @@ SUGGESTED_QUESTIONS = [
 
 @dataclass
 class RunInfo:
-    model: str
+    model: str                      # model that produced the answer
     elapsed_s: float
     usage: dict[str, int]
     fallback_used: bool
     evidence: dict[str, Any]
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    requested_model: str = ""
+    fallbacks: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def fallback_note(self) -> str:
+        """Plain-language account of a refusal fallback, or '' when none happened."""
+        if not self.fallback_used:
+            return ""
+        parts = []
+        for h in self.fallbacks or [{}]:
+            src = h.get("from") or self.requested_model or "the requested model"
+            dst = h.get("to") or self.model
+            cat = h.get("category")
+            parts.append(f"{src} declined this request" + (f" (refusal category: {cat})" if cat else "")
+                         + f"; Anthropic's server-side fallback re-ran it on {dst}")
+        return ("; ".join(parts) + ". The answer comes from the fallback model and was validated against the "
+                "evidence in the same way.")
 
 
 @dataclass
@@ -76,6 +93,21 @@ class Report:
     run: RunInfo
 
 
+def _downgrade_notes(claims: list[VClaim]) -> list[str]:
+    notes = []
+    unsupported = sum(1 for c in claims if c.kind == "unsupported")
+    unverified = sum(1 for c in claims if c.kind == "unverified")
+    flagged = sum(1 for c in claims if c.kind in ("inferred", "hypothesis") and c.warnings)
+    if unsupported:
+        notes.append(f"{unsupported} statement(s) labelled confirmed cite no valid evidence: shown as UNSUPPORTED.")
+    if unverified:
+        notes.append(f"{unverified} statement(s) labelled confirmed cite or name something that could not be "
+                     "verified: shown as PARTLY VERIFIED.")
+    if flagged:
+        notes.append(f"{flagged} inference(s)/hypothesis(es) mention identifiers that could not be verified.")
+    return notes
+
+
 def _system(pack: EvidencePack) -> list[dict]:
     # Stable instructions + stable evidence first, cached; the question goes in the user turn.
     return [{"type": "text", "text": prompts.SYSTEM},
@@ -84,7 +116,8 @@ def _system(pack: EvidencePack) -> list[dict]:
 
 def _run_info(res: AIResult, pack: EvidencePack) -> RunInfo:
     return RunInfo(model=res.model, elapsed_s=res.elapsed_s, usage=res.usage, fallback_used=res.fallback_used,
-                   evidence=dict(pack.stats, digest=pack.digest))
+                   evidence=dict(pack.stats, digest=pack.digest), requested_model=res.requested_model,
+                   fallbacks=list(res.fallbacks))
 
 
 def ask(store: GraphStore, question: str, *, history: list[dict] | None = None,
@@ -112,11 +145,16 @@ def validate_answer(store: GraphStore, pack: EvidencePack, question: str, res: A
     bad = v.unverified_in_text(summary)
     if bad:
         warnings.append("The summary mentions identifier(s) not found in the evidence: " + ", ".join(bad))
-    downgraded = sum(1 for c in claims if c.kind == "unsupported")
-    if downgraded:
-        warnings.append(f"{downgraded} claim(s) labelled confirmed had no valid evidence and are shown as unsupported.")
+    warnings += _downgrade_notes(claims)
+    gaps = [str(x) for x in d.get("evidence_gaps") or []]
+    for text, unknown in v.free_text(gaps):
+        if unknown:
+            warnings.append(f"An evidence-gap note mentions unverified identifier(s): {', '.join(unknown)}")
+    if any(r.warnings for r in recs):
+        warnings.append(f"{sum(1 for r in recs if r.warnings)} recommendation(s) mention references or identifiers "
+                        "that could not be verified.")
     return Answer(question=question, summary=summary, claims=claims, recommendations=recs,
-                  evidence_gaps=[str(x) for x in d.get("evidence_gaps") or []],
+                  evidence_gaps=gaps,
                   suggested_questions=[str(x) for x in d.get("suggested_questions") or []][:4],
                   suspicious_instructions=[str(x) for x in d.get("suspicious_instructions_in_logs") or []],
                   warnings=warnings, run=_run_info(res, pack))
@@ -138,29 +176,48 @@ def validate_report(store: GraphStore, pack: EvidencePack, res: AIResult) -> Rep
     v = Validator(store, pack)
     v.prefetch(collect_ids(d))
     sections = {k: [v.claim(c) for c in d.get(k) or []] for k in REPORT_SECTIONS}
-    timeline = [v.claim(t, extra={"time": str(t.get("time") or ""), "stage": str(t.get("stage") or "")})
-                for t in d.get("timeline") or []]
-    for t, raw in zip(timeline, d.get("timeline") or []):
-        t.text = str(raw.get("description") or "")
+    # Timeline entries: the description is the claim text; the time must also come from the evidence.
+    timeline = []
+    for raw in d.get("timeline") or []:
+        when = str(raw.get("time") or "")
+        entry = v.claim(dict(raw, text=f"{raw.get('description') or ''}"),
+                        extra={"time": when, "stage": str(raw.get("stage") or "")})
+        bad_time = v.unverified_in_text(when)
+        if bad_time:
+            entry.warnings.append(f"Timestamp not found in the evidence: {', '.join(bad_time)}")
+            if entry.kind == "confirmed":
+                entry.original_kind, entry.kind = "confirmed", "unverified"
+        timeline.append(entry)
     affected = {k: [v.entity(x) for x in dict.fromkeys(d.get(f"affected_{k}") or [])]
                 for k in ("users", "hosts", "ips")}
     assessments = [(v.finding(str(a.get("finding_id") or "")), str(a.get("assessment") or ""))
                    for a in d.get("finding_assessments") or []]
     warnings = []
+    title = str(d.get("title") or "Incident report")
+    bad_title = v.unverified_in_text(title)
+    if bad_title:
+        warnings.append(f"The title mentions unverified identifier(s): {', '.join(bad_title)}")
     for label, refs in affected.items():
-        bad = [r.id for r in refs if not r.valid]
+        bad = [f"{r.id} ({r.reason})" for r in refs if not r.valid]
         if bad:
-            warnings.append(f"Affected {label} not found in the graph and removed: {', '.join(bad)}")
+            warnings.append(f"Affected {label} rejected and removed: {', '.join(bad)}")
+    for ref, text in assessments:
+        if not ref.valid:
+            warnings.append(f"Assessment for {ref.id} rejected: {ref.reason}.")
+        unknown = v.unverified_in_text(text)
+        if unknown:
+            warnings.append(f"The assessment of {ref.id} mentions unverified identifier(s): {', '.join(unknown)}")
     missing = sorted(pack.finding_ids - {r.id for r, _ in assessments if r.valid})
     if missing:
         warnings.append(f"The report does not assess finding(s): {', '.join(missing)}")
-    n = sum(1 for cs in list(sections.values()) + [timeline] for c in cs if c.kind == "unsupported")
-    if n:
-        warnings.append(f"{n} statement(s) labelled confirmed had no valid evidence and are shown as unsupported.")
-    return Report(title=str(d.get("title") or "Incident report"), sections=sections, timeline=timeline,
+    warnings += _downgrade_notes([c for cs in list(sections.values()) + [timeline] for c in cs])
+    containment = [v.rec(r) for r in d.get("containment") or []]
+    follow_up = [v.rec(r) for r in d.get("follow_up") or []]
+    if any(r.warnings for r in containment + follow_up):
+        warnings.append("Some recommendations mention references or identifiers that could not be verified.")
+    return Report(title=title, sections=sections, timeline=timeline,
                   affected={k: [r for r in refs if r.valid] for k, refs in affected.items()},
                   assessments=[(r, a) for r, a in assessments if r.valid],
-                  containment=[v.rec(r) for r in d.get("containment") or []],
-                  follow_up=[v.rec(r) for r in d.get("follow_up") or []],
+                  containment=containment, follow_up=follow_up,
                   suspicious_instructions=[str(x) for x in d.get("suspicious_instructions_in_logs") or []],
                   warnings=warnings, run=_run_info(res, pack))

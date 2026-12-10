@@ -244,6 +244,56 @@ def test_ask_assistant_from_a_finding(app_env, monkeypatch):
     assert fake.calls and det in fake.calls[0]["messages"][0]["content"]
 
 
+ALL_PAGES = ("views/dashboard.py", "views/detections.py", "views/graph.py", "views/timeline.py",
+             "views/assistant.py")
+
+
+def _visit_all(at: AppTest) -> dict[str, str]:
+    seen = {}
+    for page in ALL_PAGES:
+        at.switch_page(page).run()
+        assert not at.exception, (page, at.exception)
+        seen[page] = _text(at) + "\n".join(x.value for x in list(at.info) + list(at.success) + list(at.warning))
+    return seen
+
+
+def test_every_page_renders_on_empty_loaded_and_benign_data(app_env, monkeypatch, tmp_path):
+    from tests import fake_ai
+    fake_ai.install(monkeypatch, lambda kw: {}, api_key=None)
+    # empty
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    empty = _visit_all(at)
+    for page in ALL_PAGES[1:]:
+        assert "Load Demo Scenario" in empty[page] or "No findings yet" in empty[page], page
+    # demo data
+    loaded = _visit_all(_loaded_app())
+    assert "Investigation overview" in loaded["views/dashboard.py"]
+    # benign-only data: rules find nothing; every page says so instead of failing
+    from threatgraph.data.generator import generate
+    from threatgraph.db import get_store
+    from threatgraph.detection.engine import run_detections
+    from threatgraph.ingest.loader import ingest_directory
+    from threatgraph.config import load_settings
+    from threatgraph.demo import reset_demo
+    from threatgraph.ui import state
+    store = state.store()
+    reset_demo(store, load_settings().sample_logs_dir)
+    generate(tmp_path / "benign", include_attack=False)
+    ingest_directory(store, tmp_path / "benign")
+    run_detections(store)
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    benign = _visit_all(at)
+    assert "found nothing" in benign["views/dashboard.py"]
+    assert "no attack timeline" in benign["views/timeline.py"]
+    assert "no incident to investigate" in benign["views/assistant.py"]
+    at.switch_page("views/graph.py").run()
+    assert not at.exception, at.exception
+    assert at.session_state["graph_mode"] == "entity"            # no attack path -> entity exploration
+    assert at.selectbox(key="graph_entity").value.startswith("Host:")
+
+
 def test_reset_requires_confirmation_and_empties_graph(app_env):
     at = _loaded_app()
     at.sidebar.button(key="sidebar_reset").click().run()
