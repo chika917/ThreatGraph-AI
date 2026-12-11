@@ -6,12 +6,35 @@ ThreatGraph AI is a graph-powered cybersecurity investigation platform built on 
 
 > Built for the **Relate by Neo4j Hackathon 2026**. Runs locally on Windows. All data is synthetic.
 
+> 🎬 **Demo video (1:49):** `[TODO: YOUTUBE LINK — replace before submission]`
+
 ![Dashboard](docs/screenshots/01-dashboard.png)
+
+---
+
+## Relate at a glance
+
+| | |
+|---|---|
+| **Relate mode** | **Directory-based store**, opened in-process with `relate.connect("data/graph_db")` from the `relate-db` Python package. No database server, no Docker. |
+| **Store location** | `data/graph_db/` inside the project folder (override with `THREATGRAPH_DB_PATH`). |
+| **What the graph models** | Security telemetry as connected evidence: every log `Event` is linked to the `User`, `Host`, `IP`, `Domain` and `Process` it mentions; entity-to-entity relationships (`LOGGED_INTO`, `SPAWNED`, `CONNECTED_TO`, `RESOLVES_TO`, …) are derived with Cypher; and each `Detection` finding links to its supporting events (`EVIDENCE`) and affected entities (`AFFECTS`). See [Graph data model](#graph-data-model). |
+| **Setup** | [Installation (Windows)](#installation-windows), then [Launch](#launch). |
+| **First run** | The app starts with an empty store. Click **Load Demo Scenario** to generate, ingest and analyse the synthetic dataset (a few seconds): 2,066 events → 2,629 nodes, 9,041 relationships, 6 findings. |
+| **Check it yourself** | [Inspect the store](#inspect-the-store) with the official `relate` CLI, read-only, even while the app is running. |
+
+**Why a directory store rather than `:memory:` or a single `.rl` file?**
+
+- **Persistent, unlike `:memory:`.** An in-memory database disappears when the process exits. Ingested evidence, findings and detection runs must survive restarts.
+- **Transparent on disk.** The store is an ordinary folder (`manifest.json`, `nodes/`, `relationships/`, `wal/`) that is easy to find, back up, or delete to start over.
+- **Inspectable alongside the app.** The `relate` CLI can open the directory with `--read-only` while ThreatGraph holds the writer (verified with Relate 1.6.0), so judges can check what the app shows against raw Cypher.
+- **No need for a single-file bundle.** A `.rl` file is convenient when a database has to be shipped as one file. This project regenerates its data deterministically and does not ship a database, so we chose the form that is easiest to inspect. (ThreatGraph has not been tested with a `.rl` store.)
 
 ---
 
 ## Contents
 
+- [Relate at a glance](#relate-at-a-glance)
 - [The problem](#the-problem)
 - [The solution](#the-solution)
 - [Who it is for](#who-it-is-for)
@@ -25,6 +48,8 @@ ThreatGraph AI is a graph-powered cybersecurity investigation platform built on 
 - [Installation (Windows)](#installation-windows)
 - [Configuration](#configuration)
 - [Using ThreatGraph AI](#using-threatgraph-ai)
+- [Persistent store](#persistent-store)
+- [Inspect the store](#inspect-the-store)
 - [Testing](#testing)
 - [Known limitations](#known-limitations)
 - [Screenshots](#screenshots)
@@ -327,7 +352,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The Relate engine ships inside the `relate-db` package; no separate database server or Docker is needed. (The `relate` CLI is optional and not required to run the app.)
+The Relate engine ships inside the `relate-db` package; no separate database server or Docker is needed. (The `relate` CLI is optional and not required to run the app; it is only used to [inspect the store](#inspect-the-store).)
 
 ## Configuration
 
@@ -401,6 +426,42 @@ Open **AI investigation**. Pick a suggested question (for example *"What happene
 ### Generate an incident report (requires an API key)
 
 On **AI investigation → Incident report**, click **Generate incident report**, review it, then download **Markdown** or **PDF**. Validation notes (anything rejected) are included in the report.
+
+---
+
+## Persistent store
+
+- **Created automatically.** On first launch ThreatGraph creates `data/graph_db/` and applies its uniqueness constraints and indexes. There is nothing to set up by hand.
+- **Populated by Load Demo Scenario.** The store starts empty. **Load Demo Scenario** writes the synthetic logs to `data/sample_logs/`, ingests them into Relate in one transaction, and stores the six findings as `:Detection` nodes linked to their evidence.
+- **Intentionally git-ignored.** `data/graph_db/` and `data/sample_logs/` are listed in `.gitignore`, so a fresh clone has no `data/` folder. A live store is binary, changes on every run and holds writer-lock files while the app is open, so it does not belong in Git history.
+- **Deterministically regenerated.** The repository ships the synthetic-data generator (`threatgraph/data/generator.py`) rather than the generated files. It uses a fixed seed (`1337`) and fixed dates (23–24 November 2026), so every load rebuilds the same dataset: 2,066 events, 2,629 nodes, 9,041 relationships and the same six findings. Only the detection-run timestamp differs. Loading again is idempotent.
+- **Survives restarts.** Everything is written transactionally to disk. Stop the app (`Ctrl+C`) and start it again: the graph, the findings and the last detection run are still there, with no reload needed. This was verified on a fresh clone with a hard stop and restart.
+- **Starting over.** Use **Reset demo data** in the app, or stop the app and delete the `data/graph_db/` folder; it is recreated empty on the next launch.
+
+## Inspect the store
+
+The store can be queried directly with the official [Relate CLI](https://relatedb.ai), independently of ThreatGraph. Install it (optional):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://relatedb.ai/install.ps1 | iex"
+```
+
+(macOS/Linux: `curl -sSfL https://relatedb.ai/install.sh | bash`.) Open a new terminal and check `relate --version` (tested with 1.6.0). Then, from the project folder, after **Load Demo Scenario**:
+
+```powershell
+# Node counts by label
+relate query "MATCH (n) RETURN labels(n)[0] AS label, count(*) AS n ORDER BY n DESC" --database data/graph_db --read-only --mode table
+
+# Relationship count
+relate query "MATCH ()-[r]->() RETURN count(r) AS relationships" --database data/graph_db --read-only --mode table
+
+# The six stored findings
+relate query "MATCH (d:Detection) RETURN d.rule_id AS rule, d.severity AS severity, d.title AS title ORDER BY rule" --database data/graph_db --read-only --mode table
+```
+
+Expected: `Event 2066 · Process 441 · IP 40 · User 31 · Host 28 · Domain 16 · Detection 6 · DetectionRun 1`, `9041` relationships, and findings `TG-R1` to `TG-R6` (five critical, one high).
+
+`--read-only` never modifies the store and works while the app is running. The CLI prints a one-line notice about anonymous usage metrics; `relate telemetry off` disables it.
 
 ---
 
