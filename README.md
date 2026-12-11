@@ -320,7 +320,7 @@ What it does:
 Requirements: Windows 10/11, **Python 3.11 or newer** (developed and tested with Python 3.13), Git.
 
 ```powershell
-git clone https://github.com/<your-account>/ThreatGraph-AI.git
+git clone https://github.com/chika917/ThreatGraph-AI.git
 cd ThreatGraph-AI
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope Process Bypass
