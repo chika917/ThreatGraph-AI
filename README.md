@@ -6,7 +6,7 @@ ThreatGraph AI is a graph-powered cybersecurity investigation platform built on 
 
 > Built for the **Relate by Neo4j Hackathon 2026**. Runs locally on Windows. All data is synthetic.
 
-> 🎬 **Demo video (1:49):** `[TODO: YOUTUBE LINK — replace before submission]`
+> 🎬 **Demo video (1:49):** [Watch on YouTube](https://youtu.be/uRyhknBxomA)
 
 ![Dashboard](docs/screenshots/01-dashboard.png)
 
