@@ -7,3 +7,11 @@ data/graph_db/
 data/sample_logs/
 *.rl
 .streamlit/secrets.toml
+# local artefacts
+*.log
+threatgraph-incident-report-*.md
+threatgraph-incident-report-*.pdf
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
